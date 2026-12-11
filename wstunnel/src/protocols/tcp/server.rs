@@ -150,9 +150,8 @@ pub async fn connect_with_http_proxy(
     debug!("Connected to http proxy {}", socket.peer_addr()?);
 
     let authorization = if let Some((user, password)) = proxy.password().map(|p| (proxy.username(), p)) {
-        let user = urlencoding::decode(user).with_context(|| format!("Cannot urldecode proxy user: {user}"))?;
-        let password =
-            urlencoding::decode(password).with_context(|| format!("Cannot urldecode proxy password: {password}"))?;
+        let user = urlencoding::decode(user).context("Cannot urldecode proxy user")?;
+        let password = urlencoding::decode(password).context("Cannot urldecode proxy password")?;
         let creds = base64::engine::general_purpose::STANDARD.encode(format!("{user}:{password}"));
         format!("Proxy-Authorization: Basic {creds}\r\n")
     } else {
@@ -160,7 +159,10 @@ pub async fn connect_with_http_proxy(
     };
 
     let connect_request = format!("CONNECT {host}:{port} HTTP/1.0\r\nHost: {host}:{port}\r\n{authorization}\r\n");
-    debug!("Sending request:\n{}", connect_request);
+    debug!(
+        "Sending CONNECT request to {host}:{port}, with proxy authorization: {}",
+        !authorization.is_empty()
+    );
     socket.write_all(connect_request.as_bytes()).await?;
 
     let mut buf = BytesMut::with_capacity(1024);

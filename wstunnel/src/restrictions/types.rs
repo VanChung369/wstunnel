@@ -3,6 +3,7 @@ use ipnet::{IpNet, Ipv4Net, Ipv6Net};
 use regex::Regex;
 use serde::{Deserialize, Deserializer};
 use std::collections::HashMap;
+use std::fmt;
 use std::ops::RangeInclusive;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -18,13 +19,28 @@ pub struct RestrictionConfig {
     pub allow: Vec<AllowConfig>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize)]
 pub enum MatchConfig {
     Any,
     #[serde(with = "serde_regex")]
     PathPrefix(Regex),
     #[serde(with = "serde_regex")]
     Authorization(Regex),
+}
+
+const REDACTED: &str = "<redacted>";
+
+impl fmt::Debug for MatchConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Any => f.write_str("Any"),
+            Self::PathPrefix(_) => f.debug_tuple("PathPrefix").field(&format_args!("{REDACTED}")).finish(),
+            Self::Authorization(_) => f
+                .debug_tuple("Authorization")
+                .field(&format_args!("{REDACTED}"))
+                .finish(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]

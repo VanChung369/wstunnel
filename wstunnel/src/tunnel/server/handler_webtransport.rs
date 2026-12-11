@@ -142,7 +142,7 @@ async fn handle_session(
     let path_prefix = match extract_path_prefix(&session_path) {
         Ok(path_prefix) => path_prefix,
         Err(err) => {
-            warn!("Rejecting webtransport session from {client_addr} with {err}: {session_path}");
+            warn!("Rejecting webtransport session from {client_addr} with {err}");
             let _ = request.reject(StatusCode::BAD_REQUEST).await;
             return Ok(());
         }
@@ -152,7 +152,7 @@ async fn handle_session(
         && path_prefix != restrict_path
     {
         warn!(
-            "Client requested upgrade path '{path_prefix}' does not match upgrade path restriction '{restrict_path}' (mTLS, etc.)"
+            "Rejecting webtransport session from {client_addr}: requested upgrade path does not match the upgrade path restriction (mTLS, etc.)"
         );
         let _ = request.reject(StatusCode::BAD_REQUEST).await;
         return Ok(());
@@ -164,7 +164,7 @@ async fn handle_session(
         &restrictions.load(),
     );
     if !allowed {
-        warn!("Rejecting webtransport session from {client_addr}: no restriction matches path prefix '{path_prefix}'");
+        warn!("Rejecting webtransport session from {client_addr}: no restriction matches the path prefix");
         let _ = request.reject(StatusCode::BAD_REQUEST).await;
         return Ok(());
     }
@@ -241,7 +241,7 @@ async fn wt_server_connect(
         .method("CONNECT")
         .uri(session_path)
         .body(())
-        .with_context(|| format!("webtransport request has an invalid path: {session_path}"))?;
+        .with_context(|| "webtransport request has an invalid path")?;
     *http_request.headers_mut() = session_headers;
     http_request.headers_mut().insert(
         COOKIE,

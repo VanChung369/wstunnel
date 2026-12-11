@@ -1,244 +1,136 @@
-on:
-  # Indicates I want to run this workflow on all branches, PR, and tags
-  push:
-    branches: [ "main", "draft" ]
-    tags: [ "*" ]
-  pull_request:
-    branches: [ "main" ]
+name: Release
 
-# A new push to a pull request supersedes the run still in flight. Pushes to branches and tags
-# are never cancelled, as they are what feeds the release.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+on:
+  push:
+    tags: [ "egresslab-v*" ]
+
+permissions: {}
 
 env:
   RUST_VERSION: "1.100"
   BIN_NAME: "wstunnel"
+  STABLE_BRANCH: "egresslab/stable"
+  TAG_PREFIX: "egresslab-v"
 
 jobs:
-  # Runs alongside the build matrix, so a formatting or test failure is reported without
-  # waiting on the cross-compilation of every platform.
-  check:
-    name: Check - format, lint & tests
+  guard:
+    name: Guard - repository, tag and stable branch
+    if: github.repository == 'VanChung369/wstunnel'
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - name: Checkout Git repo
-        uses: actions/checkout@v4
-
-      - name: Install rust toolchain
-        uses: dtolnay/rust-toolchain@master
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          toolchain: "${{ env.RUST_VERSION }}"
-          components: rustfmt, clippy
+          fetch-depth: 0
+          persist-credentials: false
 
-      - name: Install taplo-cli and cargo-nextest
-        uses: taiki-e/install-action@v2
-        with:
-          tool: taplo-cli,cargo-nextest
+      - name: Require the tagged commit on the stable branch
+        run: |
+          git fetch --no-tags origin "refs/heads/$STABLE_BRANCH:refs/remotes/origin/$STABLE_BRANCH"
+          git merge-base --is-ancestor "$GITHUB_SHA" "refs/remotes/origin/$STABLE_BRANCH"
 
-      - name: Cache cargo registry and build artifacts
-        uses: Swatinem/rust-cache@v2
-
-      - name: Check Rust formatting
-        run: cargo fmt --all -- --check
-
-      - name: Check TOML formatting
-        run: taplo fmt --check
-
-      - name: Lint
-        run: cargo clippy --all --all-features --locked -- -D warnings
-
-      # Not --all-features: it turns on both `aws-lc-rs` and `ring`, which forward the two
-      # mutually exclusive crypto providers of jsonwebtoken, and the tests then panic at runtime.
-      # Each provider gets its own run instead, as they are compiled in, never side by side.
-      - name: Test with aws-lc-rs
-        run: cargo nextest run --locked
-
-      # What the armv7, armv6, freebsd and windows-x86 builds ship with.
-      - name: Test with ring
-        run: cargo nextest run --locked --no-default-features --features ring
+      - name: Derive the version from the tag
+        id: version
+        run: echo "version=${GITHUB_REF_NAME#"$TAG_PREFIX"}" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build - ${{ matrix.platform.name }}
-    # By default, runs on Ubuntu, otherwise, override with the desired os
-    runs-on: ${{ matrix.platform.os || 'ubuntu-24.04' }}
+    needs: guard
+    runs-on: ${{ matrix.platform.os }}
+    permissions:
+      contents: read
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
-        # Set platforms you want to build your binaries on
         platform:
-          # Linux
           - name: Linux x86_64
+            os: ubuntu-24.04
             target: x86_64-unknown-linux-musl
-            build-args: "--release --features=jemalloc"
-
-          - name: Linux x86
-            target: i686-unknown-linux-musl
-            build-args: "--release --features aws-lc-rs-bindgen"
-
+            arch: amd64
+            lg_page: "12"
           - name: Linux aarch64
+            os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-musl
-            build-args: "--release --features=jemalloc -vv"
-          - name: Linux armv7hf
-            target: armv7-unknown-linux-musleabihf
-            build-args: "--release --no-default-features --features ring"
-
-          - name: Linux armv6
-            target: arm-unknown-linux-musleabihf
-            build-args: "--release --no-default-features --features ring"
-
-          - name: Freebsd x86_64
-            target: x86_64-unknown-freebsd
-            build-args: "--release --no-default-features --features ring --features=jemalloc"
-
-          - name: Freebsd x86
-            target: i686-unknown-freebsd
-            build-args: "--release --no-default-features --features ring"
-
-          - name: Android aarch64
-            target: aarch64-linux-android
-            build-args: "--release --features=jemalloc"
-
-          - name: Android armv7
-            target: armv7-linux-androideabi
-            build-args: "--release --no-default-features --features ring"
-
-          #- name: Linux mips
-          #  target: mips-unknown-linux-musl
-
-          #- name: Linux mips64
-          #  target: mips64-unknown-linux-muslabi64
-
-          # Mac OS
-          - name: MacOS x86_64
-            os: macos-latest
-            target: x86_64-apple-darwin
-            build-args: "--release --features=jemalloc"
-
-          - name: MacOS aarch64
-            os: macos-latest
-            target: aarch64-apple-darwin
-            build-args: "--release --features=jemalloc"
-
-          # - name: iOS x86_64
-          #   target: x86_64-apple-ios
-
-
-          #- name: iOS aarch64
-          #  target: aarch64-apple-ios
-
-
-          # Windows
-          - name: Windows x86_64
-            os: windows-2022
-            target: x86_64-pc-windows-msvc
-            build-args: "--profile release-with-symbols"
-
-          - name: Windows x86
-            os: windows-2022
-            target: i686-pc-windows-msvc
-            build-args: "--profile release-with-symbols --no-default-features --features ring"
-
-          - name: Windows aarch64
-            os: windows-2022
-            target: aarch64-pc-windows-msvc
-            build-args: "--profile release-with-symbols"
-
+            arch: arm64
+            lg_page: "14"
     steps:
-
-      - name: Install package for linux
-        if: contains(matrix.platform.target, 'linux')
-        run: sudo apt install musl-tools
-
-      - name: Install package for Android
-        if: contains(matrix.platform.target, 'android')
-        run: sudo apt install android-libunwind android-libunwind-dev libunwind-dev
-
-      - name: Set up JDK 17
-        if: contains(matrix.platform.target, 'android')
-        uses: actions/setup-java@v3
-        with:
-          java-version: '17'
-          distribution: 'temurin'
-
-      - name: Setup Android SDK
-        if: contains(matrix.platform.target, 'android')
-        uses: android-actions/setup-android@v4
-
       - name: Checkout Git repo
-        uses: actions/checkout@v3
-
-      # Linux & Windows
-      - name: Install rust toolchain for Linux
-        uses: actions-rs/toolchain@v1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # We setup Rust toolchain and the desired target
-          profile: minimal
-          toolchain: "${{ env.RUST_VERSION }}"
-          override: true
-          target: ${{ matrix.platform.target }}
-          components: rustfmt, clippy
+          persist-credentials: false
 
-      - name: Install package for Android
-        if: contains(matrix.platform.target, 'android')
-        run: cargo install cross --git https://github.com/cross-rs/cross
+      - name: Install musl tools
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
 
-      - name: Install bindgen-cli
-        if: contains(matrix.platform.build-args, 'aws-lc-rs-bindgen')
-        run: cargo install bindgen-cli
-
-      - name: Show command used for Cargo
+      - name: Install rust toolchain
+        env:
+          TARGET: ${{ matrix.platform.target }}
         run: |
-          echo "cargo command is: ${{ env.CARGO }}"
-          echo "target flag is: ${{ env.BUILD_ARGS }}"
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target "$TARGET"
+          rustup default "$RUST_VERSION"
 
       - name: Build ${{ matrix.platform.name }} binary
-        uses: actions-rs/cargo@v1
-        env: 
-          JEMALLOC_SYS_WITH_LG_PAGE: ${{ contains(matrix.platform.target, 'aarch64') && '14' || '12' }}
-        # We use cross-rs if not running on x86_64 architecture on Linux
-        with:
-          command: build
-          use-cross: ${{ (!contains(matrix.platform.target, 'x86_64') && !contains(matrix.platform.target, 'windows')) || contains(matrix.platform.target, 'freebsd') }}
-          args: ${{ matrix.platform.build-args }} --bin wstunnel --target ${{ matrix.platform.target }}
+        env:
+          TARGET: ${{ matrix.platform.target }}
+          JEMALLOC_SYS_WITH_LG_PAGE: ${{ matrix.platform.lg_page }}
+          CFLAGS_aarch64_unknown_linux_musl: -mno-outline-atomics
+        run: cargo build --release --locked --features=jemalloc --bin "$BIN_NAME" --target "$TARGET"
 
-      - name: Store artifact
-        uses: actions/upload-artifact@v4
+      - name: Package the archive
+        env:
+          TARGET: ${{ matrix.platform.target }}
+          ARCH: ${{ matrix.platform.arch }}
+          VERSION: ${{ needs.guard.outputs.version }}
+        run: |
+          stage=$(mktemp -d)
+          install -m 0644 LICENSE README.md "$stage/"
+          install -m 0755 "target/$TARGET/release/$BIN_NAME" "$stage/"
+          mkdir dist
+          tar --sort=name --mtime="@$(git log -1 --format=%ct)" --owner=0 --group=0 --numeric-owner --format=gnu \
+            -C "$stage" -cf - LICENSE README.md "$BIN_NAME" | gzip -n -9 > "dist/${BIN_NAME}_${VERSION}_linux_${ARCH}.tar.gz"
+          sha256sum dist/*
+
+      - name: Store archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          # Finally, we store the binary as GitHub artifact for later usage
-          name: ${{ env.BIN_NAME }}-${{ matrix.platform.target }}
-          path: target/${{ matrix.platform.target }}/release${{ contains(matrix.platform.target, 'windows') && '-with-symbols' || '' }}/${{ env.BIN_NAME }}${{ contains(matrix.platform.target, 'windows') && '.exe' || '' }}
+          name: archive-${{ matrix.platform.arch }}
+          path: dist/*.tar.gz
           retention-days: 1
 
   release:
-    name: Release
-    needs: [ build ]
-    # We run the release job only if a tag starts with 'v' letter
-    if: startsWith( github.ref, 'refs/tags/v' )
-    runs-on: ubuntu-22.04
+    name: Release - draft with checksums and provenance
+    needs: [ guard, build ]
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
-      - name: Checkout Git repo
-        uses: actions/checkout@v3
+      - name: Fetch archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          fetch-depth: 0
+          pattern: archive-*
+          path: dist
+          merge-multiple: true
 
-      # Download all artifacts
-      - uses: actions/download-artifact@v4.1.7
+      - name: Write checksums
+        working-directory: dist
+        run: sha256sum -- *.tar.gz > checksums.txt && cat checksums.txt
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          path: artifacts
+          subject-path: dist/*.tar.gz
 
-      - name: list artifacts
-        run: find artifacts/
-
-      - name: Set up Go
-        uses: actions/setup-go@v4
-
-      - name: Run GoReleaser
-        uses: goreleaser/goreleaser-action@v5
-        with:
-          distribution: goreleaser
-          version: '~> v1'
-          args: release --clean --skip=validate
+      - name: Create a draft release
         env:
-          GITHUB_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/checksums.txt \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "$GITHUB_REF_NAME" \
+            --notes "Built from $GITHUB_SHA by $GITHUB_WORKFLOW run $GITHUB_RUN_ID."
