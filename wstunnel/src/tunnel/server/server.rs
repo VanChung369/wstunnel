@@ -127,7 +127,7 @@ impl<E: crate::TokioExecutorRef> Server<E> {
         }
 
         let jwt = extract_tunnel_info(req).map_err(|err| {
-            warn!("Rejecting connection with bad tunnel info: {err:#}");
+            warn!("Rejecting connection with bad tunnel info: {err}");
             bad_request()
         })?;
 
