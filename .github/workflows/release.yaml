@@ -7,7 +7,7 @@ on:
 permissions: {}
 
 env:
-  RUST_VERSION: "1.100"
+  RUST_VERSION: "1.100.1"
   BIN_NAME: "wstunnel"
   STABLE_BRANCH: "egresslab/stable"
   TAG_PREFIX: "egresslab-v"
@@ -21,6 +21,7 @@ jobs:
       contents: read
     outputs:
       version: ${{ steps.version.outputs.version }}
+      commit: ${{ steps.stable.outputs.commit }}
     steps:
       - name: Checkout Git repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -28,14 +29,32 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Require the tagged commit on the stable branch
+      # Only the stable HEAD is released, so an older accepted commit cannot be tagged by mistake.
+      - name: Require the tagged commit to be the stable HEAD
+        id: stable
         run: |
+          set -euo pipefail
           git fetch --no-tags origin "refs/heads/$STABLE_BRANCH:refs/remotes/origin/$STABLE_BRANCH"
-          git merge-base --is-ancestor "$GITHUB_SHA" "refs/remotes/origin/$STABLE_BRANCH"
+          tagged="$(git rev-parse HEAD)"
+          stable="$(git rev-parse "refs/remotes/origin/$STABLE_BRANCH^{commit}")"
+          if [ "$tagged" != "$stable" ]; then
+            echo "Release refused: $tagged is not the head of $STABLE_BRANCH ($stable)"
+            exit 1
+          fi
+          echo "commit=$tagged" >> "$GITHUB_OUTPUT"
 
-      - name: Derive the version from the tag
+      # X.Y.Z-egresslab.N, where X.Y.Z is the crate version; it becomes part of the archive names.
+      - name: Derive and check the version from the tag
         id: version
-        run: echo "version=${GITHUB_REF_NAME#"$TAG_PREFIX"}" >> "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#"$TAG_PREFIX"}"
+          crate="$(sed -n 's/^version = "\(.*\)"$/\1/p' wstunnel-cli/Cargo.toml | head -n 1)"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-egresslab\.[1-9][0-9]*$ ]] || [ "${version%-egresslab.*}" != "$crate" ]; then
+            echo "Release refused: version '$version' is not $crate-egresslab.N"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build - ${{ matrix.platform.name }}
@@ -126,6 +145,19 @@ jobs:
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/*.tar.gz
+
+      # The guard ran before the builds and any approval wait; a re-run of failed jobs reuses it.
+      - name: Require the stable HEAD again
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ needs.guard.outputs.commit }}
+        run: |
+          set -euo pipefail
+          stable="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$STABLE_BRANCH" --jq .object.sha)"
+          if [ "$COMMIT" != "$stable" ]; then
+            echo "Release refused: $STABLE_BRANCH moved to $stable"
+            exit 1
+          fi
 
       - name: Create a draft release
         env:
