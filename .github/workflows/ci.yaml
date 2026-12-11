@@ -1,0 +1,132 @@
+name: CI
+
+on:
+  push:
+    branches: [ "main", "egresslab/**" ]
+  pull_request:
+    branches: [ "main", "egresslab/**" ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  RUST_VERSION: "1.100"
+  BIN_NAME: "wstunnel"
+
+jobs:
+  lint:
+    name: Lint - format & clippy
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout Git repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install rust toolchain
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy
+          rustup default "$RUST_VERSION"
+
+      - name: Install taplo
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: taplo@0.10.0
+
+      - name: Cache cargo registry and build artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Check Rust formatting
+        run: cargo fmt --all -- --check
+
+      - name: Check TOML formatting
+        run: taplo fmt --check
+
+      - name: Lint
+        run: cargo clippy --all --all-features --locked -- -D warnings
+
+  test:
+    name: Test - ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-24.04, ubuntu-24.04-arm ]
+    steps:
+      - name: Checkout Git repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install rust toolchain
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
+
+      - name: Cache cargo registry and build artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      # Not --all-features: it turns on both `aws-lc-rs` and `ring`, which forward the two
+      # mutually exclusive crypto providers of jsonwebtoken, and the tests then panic at runtime.
+      - name: Test with aws-lc-rs
+        run: cargo nextest run --locked
+
+      - name: Test with ring
+        run: cargo nextest run --locked --no-default-features --features ring
+
+  build:
+    name: Build - ${{ matrix.platform.name }}
+    runs-on: ${{ matrix.platform.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - name: Linux x86_64
+            os: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+            lg_page: "12"
+          - name: Linux aarch64
+            os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            lg_page: "14"
+    steps:
+      - name: Checkout Git repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install musl tools
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      - name: Install rust toolchain
+        env:
+          TARGET: ${{ matrix.platform.target }}
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target "$TARGET"
+          rustup default "$RUST_VERSION"
+
+      - name: Build ${{ matrix.platform.name }} binary
+        env:
+          TARGET: ${{ matrix.platform.target }}
+          JEMALLOC_SYS_WITH_LG_PAGE: ${{ matrix.platform.lg_page }}
+          CFLAGS_aarch64_unknown_linux_musl: -mno-outline-atomics
+        run: |
+          cargo build --release --locked --features=jemalloc --bin "$BIN_NAME" --target "$TARGET"
+          "target/$TARGET/release/$BIN_NAME" --version
+          sha256sum "target/$TARGET/release/$BIN_NAME"
+
+      - name: Store artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.BIN_NAME }}-${{ matrix.platform.target }}
+          path: target/${{ matrix.platform.target }}/release/${{ env.BIN_NAME }}
+          retention-days: 1

@@ -1,5 +1,6 @@
+use hyper::Request;
 use hyper::header::HOST;
-use hyper::http::{HeaderName, HeaderValue};
+use hyper::http::{HeaderMap, HeaderName, HeaderValue};
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::str::FromStr;
@@ -19,6 +20,14 @@ pub use jwt::jwt_token_to_tunnel;
 pub use jwt::tunnel_to_jwt_token;
 pub use types::TransportAddr;
 pub use types::TransportScheme;
+
+pub(crate) fn header_names(headers: &HeaderMap) -> Vec<&str> {
+    headers.keys().map(HeaderName::as_str).collect()
+}
+
+pub(crate) fn request_summary<B>(req: &Request<B>) -> String {
+    format!("{} {:?} headers {:?}", req.method(), req.version(), header_names(req.headers()))
+}
 
 #[allow(clippy::type_complexity)]
 #[inline]
@@ -48,4 +57,32 @@ pub fn headers_from_file(path: &Path) -> (Option<(HeaderName, HeaderValue)>, Vec
         .collect();
 
     (host_header, headers)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hyper::header::{AUTHORIZATION, COOKIE, SEC_WEBSOCKET_PROTOCOL};
+
+    #[test]
+    fn test_request_summary_omits_the_path_and_header_values() {
+        let req = Request::builder()
+            .uri("/kc-secret-prefix/events")
+            .header(AUTHORIZATION, "Basic a2Mtc2VjcmV0LWF1dGg=")
+            .header(SEC_WEBSOCKET_PROTOCOL, "v1, authorization.bearer.kc-secret-jwt")
+            .header(COOKIE, "kc-secret-cookie")
+            .body(())
+            .unwrap();
+
+        let summary = request_summary(&req);
+        for secret in [
+            "kc-secret-prefix",
+            "a2Mtc2VjcmV0LWF1dGg",
+            "kc-secret-jwt",
+            "kc-secret-cookie",
+        ] {
+            assert!(!summary.contains(secret), "{summary}");
+        }
+        assert!(summary.contains("authorization") && summary.contains("cookie"), "{summary}");
+    }
 }

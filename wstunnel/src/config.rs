@@ -716,7 +716,7 @@ mod parsers {
         let Some((key, value)) = arg.split_once(':') else {
             return Err(io::Error::new(
                 ErrorKind::InvalidInput,
-                format!("cannot parse http header from {arg}"),
+                "cannot parse http header, expected NAME: VALUE",
             ));
         };
 
@@ -725,7 +725,7 @@ mod parsers {
             Err(err) => {
                 return Err(io::Error::new(
                     ErrorKind::InvalidInput,
-                    format!("cannot parse http header value from {value} due to {err:?}"),
+                    format!("cannot parse http header value for {key} due to {err:?}"),
                 ));
             }
         };
@@ -736,10 +736,7 @@ mod parsers {
     pub fn parse_http_credentials(arg: &str) -> Result<HeaderValue, io::Error> {
         let encoded = base64::engine::general_purpose::STANDARD.encode(arg.trim().as_bytes());
         let Ok(header) = HeaderValue::from_str(&format!("Basic {encoded}")) else {
-            return Err(io::Error::new(
-                ErrorKind::InvalidInput,
-                format!("cannot parse http credentials {arg}"),
-            ));
+            return Err(io::Error::new(ErrorKind::InvalidInput, "cannot parse http credentials"));
         };
 
         Ok(header)
@@ -769,7 +766,7 @@ mod parsers {
 
     #[cfg(test)]
     mod test {
-        use super::{LocalToRemote, parse_local_bind, parse_tunnel_arg, parse_tunnel_dest};
+        use super::{LocalToRemote, parse_http_headers, parse_local_bind, parse_tunnel_arg, parse_tunnel_dest};
         use crate::tunnel::LocalProtocol;
         use collection_macros::btreemap;
         use std::collections::BTreeMap;
@@ -785,6 +782,13 @@ mod parsers {
         #[test_case("a:1?timeout_sec=30&b=5" => (Host::Domain("a".to_string()), 1, btreemap! { "b".to_string() => "5".to_string(), "timeout_sec".to_string() => "30".to_string() }) ; "with options")]
         fn test_parse_tunnel_dest(input: &str) -> (Host<String>, u16, BTreeMap<String, String>) {
             parse_tunnel_dest(input).unwrap()
+        }
+
+        #[test_case("kc-secret-header" ; "without a colon")]
+        #[test_case("X-Token: kc-secret-header\u{7f}" ; "with an invalid value")]
+        fn test_parse_http_headers_error_omits_the_value(input: &str) {
+            let err = parse_http_headers(input).unwrap_err();
+            assert!(!format!("{err} {err:?}").contains("kc-secret-header"), "{err:?}");
         }
 
         const LOCALHOST_IP4: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::new(127, 0, 0, 1), 443);

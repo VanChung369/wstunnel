@@ -79,7 +79,7 @@ impl RestrictionsRules {
                 .map(|path_prefix| {
                     let reg = Regex::new(&format!("^{}$", regex::escape(path_prefix)))?;
                     Ok(types::RestrictionConfig {
-                        name: format!("Allow path prefix {path_prefix}"),
+                        name: "Allow configured path prefix".to_string(),
                         r#match: vec![types::MatchConfig::PathPrefix(reg)],
                         allow: tunnels_restrictions.clone(),
                     })
@@ -263,7 +263,8 @@ mod tests {
         let restriction = &rules.restrictions[0];
 
         // Validate the restriction name
-        assert_eq!(restriction.name, "Allow path prefix /test/path");
+        assert_eq!(restriction.name, "Allow configured path prefix");
+        assert!(!restriction.name.contains(&path_prefixes[0]));
 
         if let MatchConfig::PathPrefix(reg) = &restriction.r#match[0] {
             // Validate the host regex pattern
@@ -285,6 +286,21 @@ mod tests {
             panic!("Expected Tunnel configuration");
         }
 
+        Ok(())
+    }
+
+    #[test]
+    fn test_restriction_rules_debug_omits_match_secrets() -> anyhow::Result<()> {
+        let secret = "kc-secret-path-prefix";
+        let mut rules = RestrictionsRules::from_path_prefix(&[secret.to_string()], &[])?;
+        rules.restrictions[0]
+            .r#match
+            .push(MatchConfig::Authorization(Regex::new("^Basic a2Mtc2VjcmV0LWF1dGg=$")?));
+
+        let text = format!("{rules:?} {rules:#?}");
+        assert!(!text.contains(secret), "{text}");
+        assert!(!text.contains("a2Mtc2VjcmV0LWF1dGg"), "{text}");
+        assert!(text.contains("PathPrefix") && text.contains("Authorization"), "{text}");
         Ok(())
     }
 }

@@ -5,8 +5,8 @@ use super::utils::{read_jwt_preamble, write_jwt_preamble};
 use super::{WebTransportRead, WebTransportWrite};
 use crate::tunnel::RemoteAddr;
 use crate::tunnel::client::{Client, ClientConfig};
-use crate::tunnel::transport::headers_from_file;
 use crate::tunnel::transport::jwt::tunnel_to_jwt_token;
+use crate::tunnel::transport::{header_names, headers_from_file};
 use anyhow::{Context, anyhow};
 use hyper::Response;
 use hyper::header::{AUTHORIZATION, COOKIE, HeaderValue};
@@ -30,14 +30,8 @@ pub(crate) fn mk_connect_request(client_cfg: &ClientConfig) -> anyhow::Result<Co
         Host::Ipv4(ip) => format!("{ip}:{port}"),
         Host::Domain(domain) => format!("{domain}:{port}"),
     };
-    let url = Url::parse(&format!("https://{authority}/{}/events", client_cfg.http_upgrade_path_prefix)).with_context(
-        || {
-            format!(
-                "cannot build the webtransport url, most likely path_prefix `{}` is not valid",
-                client_cfg.http_upgrade_path_prefix
-            )
-        },
-    )?;
+    let url = Url::parse(&format!("https://{authority}/{}/events", client_cfg.http_upgrade_path_prefix))
+        .context("cannot build the webtransport url, most likely the path prefix is not valid")?;
 
     let mut request = ConnectRequest::new(url);
 
@@ -63,7 +57,10 @@ pub(crate) fn mk_connect_request(client_cfg: &ClientConfig) -> anyhow::Result<Co
         }
     }
 
-    debug!("with webtransport connect request {request:?}");
+    debug!(
+        "with webtransport connect request to {authority} headers {:?}",
+        header_names(&request.headers)
+    );
     Ok(request)
 }
 

@@ -113,7 +113,7 @@ impl<E: crate::TokioExecutorRef> Server<E> {
         };
 
         let path_prefix = extract_path_prefix(req.uri().path()).map_err(|err| {
-            warn!("Rejecting connection with {err}: {}", req.uri());
+            warn!("Rejecting connection with {err}");
             bad_request()
         })?;
 
@@ -121,20 +121,20 @@ impl<E: crate::TokioExecutorRef> Server<E> {
             && path_prefix != restrict_path
         {
             warn!(
-                "Client requested upgrade path '{path_prefix}' does not match upgrade path restriction '{restrict_path}' (mTLS, etc.)"
+                "Rejecting connection: requested upgrade path does not match the upgrade path restriction (mTLS, etc.)"
             );
             return Err(bad_request());
         }
 
         let jwt = extract_tunnel_info(req).map_err(|err| {
-            warn!("{}", err);
+            warn!("Rejecting connection with bad tunnel info: {err:#}");
             bad_request()
         })?;
 
         Span::current().record("id", &jwt.claims.id);
         Span::current().record("remote", format!("{}:{}", jwt.claims.r, jwt.claims.rp));
         let remote = RemoteAddr::try_from(jwt.claims).map_err(|err| {
-            warn!("Rejecting connection with bad tunnel info: {err} {}", req.uri());
+            warn!("Rejecting connection with bad tunnel info: {err}");
             bad_request()
         })?;
 
@@ -151,7 +151,7 @@ impl<E: crate::TokioExecutorRef> Server<E> {
             .exec_tunnel(restriction, remote, client_addr)
             .await
             .map_err(|err| {
-                warn!("Rejecting connection with bad upgrade request: {err} {}", req.uri());
+                warn!("Rejecting connection with bad upgrade request: {err}");
                 bad_request()
             })?;
 

@@ -23,7 +23,7 @@ pub(super) async fn ws_server_upgrade(
     mut req: Request<Incoming>,
 ) -> HttpResponse {
     if !fastwebsockets::upgrade::is_upgrade_request(&req) {
-        warn!("Rejecting connection with bad upgrade request: {}", req.uri());
+        warn!("Rejecting connection with bad upgrade request");
         return bad_request();
     }
 
@@ -39,7 +39,7 @@ pub(super) async fn ws_server_upgrade(
     let (response, fut) = match fastwebsockets::upgrade::upgrade(&mut req) {
         Ok(ret) => ret,
         Err(err) => {
-            warn!("Rejecting connection with bad upgrade request: {} {}", err, req.uri());
+            warn!("Rejecting connection with bad upgrade request: {err}");
             return bad_request();
         }
     };

@@ -101,13 +101,7 @@ pub(super) fn extract_tunnel_info<B>(req: &Request<B>) -> anyhow::Result<TokenDa
         .or_else(|| req.headers().get(COOKIE).and_then(|header| header.to_str().ok()))
         .unwrap_or_default();
 
-    jwt_token_to_tunnel(jwt).with_context(|| {
-        let msg = format!(
-            "error while decoding jwt for tunnel info header {:?}",
-            req.headers().get(SEC_WEBSOCKET_PROTOCOL)
-        );
-        msg
-    })
+    jwt_token_to_tunnel(jwt).context("error while decoding jwt for tunnel info")
 }
 
 impl RestrictionConfig {
@@ -628,5 +622,21 @@ mod tests {
         assert_eq!(extract_path_prefix("prefix/events"), Err(PathPrefixErr::BadPathPrefix));
         assert_eq!(extract_path_prefix("prefix/a/events"), Err(PathPrefixErr::BadPathPrefix));
         assert_eq!(extract_path_prefix("prefix/a/b/events"), Err(PathPrefixErr::BadPathPrefix));
+    }
+
+    #[test]
+    fn test_extract_tunnel_info_error_omits_the_header() {
+        let secret = "kc-secret-jwt";
+        let header = format!("v1, {JWT_HEADER_PREFIX}{secret}");
+        let req = Request::builder()
+            .header(SEC_WEBSOCKET_PROTOCOL, header)
+            .body(())
+            .unwrap();
+
+        let err = extract_tunnel_info(&req).unwrap_err();
+        for text in [format!("{err}"), format!("{err:#}"), format!("{err:?}")] {
+            assert!(!text.contains(secret), "{text}");
+        }
+        assert!(err.to_string().contains("error while decoding jwt"));
     }
 }

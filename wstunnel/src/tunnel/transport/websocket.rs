@@ -2,8 +2,8 @@ use super::io::{MAX_PACKET_LENGTH, TransportRead, TransportWrite};
 use crate::tunnel::RemoteAddr;
 use crate::tunnel::client::Client;
 use crate::tunnel::client::connection_pool::{L4ReadHalf, L4Stream, L4WriteHalf};
-use crate::tunnel::transport::headers_from_file;
 use crate::tunnel::transport::jwt::{JWT_HEADER_PREFIX, tunnel_to_jwt_token};
+use crate::tunnel::transport::{headers_from_file, request_summary};
 use anyhow::{Context, anyhow};
 use bytes::{Bytes, BytesMut};
 use either::Either;
@@ -314,7 +314,7 @@ pub async fn connect(
             client_cfg.remote_addr
         )
     })?;
-    debug!("with HTTP upgrade request {req:?}");
+    debug!("with HTTP upgrade request {}", request_summary(&req));
     let transport = pooled_cnx
         .take()
         .and_then(Either::left)
