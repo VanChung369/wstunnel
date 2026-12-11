@@ -637,7 +637,10 @@ mod tests {
 
         for token in [secret.to_string(), bad_claims] {
             let header = format!("v1, {JWT_HEADER_PREFIX}{token}");
-            let req = Request::builder().header(SEC_WEBSOCKET_PROTOCOL, header).body(()).unwrap();
+            let req = Request::builder()
+                .header(SEC_WEBSOCKET_PROTOCOL, header)
+                .body(())
+                .unwrap();
 
             let err = extract_tunnel_info(&req).unwrap_err();
             assert!(!err.to_string().contains(secret), "{err}");
